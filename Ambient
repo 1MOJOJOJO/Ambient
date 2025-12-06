@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ambient | Pro Solar EPC</title>
+    
+    <!-- React & Three.js -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <!-- Leaflet Maps -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- Tailwind & Fonts -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    
+    <style>
+        body { background-color: #0a0a0a; color: #e5e5e5; font-family: 'Montserrat', sans-serif; overflow-x: hidden; }
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .fade-in { animation: fadeIn 0.8s ease-out forwards; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .scale-up:hover { transform: scale(1.05); z-index: 50; transition: all 0.3s ease; }
+        .hero-gradient { background: linear-gradient(to top, #0a0a0a 0%, transparent 60%, rgba(0,0,0,0.8) 100%); }
+        .glass-hud { background: rgba(20, 20, 20, 0.7); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.08); }
+        .modal-overlay { background-color: rgba(0, 0, 0, 0.85); backdrop-filter: blur(8px); }
+        .glow-text { text-shadow: 0 0 30px rgba(255, 255, 255, 0.3); }
+        .glow-accent { text-shadow: 0 0 20px rgba(245, 158, 11, 0.5); }
+        input:-webkit-autofill { -webkit-box-shadow: 0 0 0 30px #1a1a1a inset !important; -webkit-text-fill-color: white !important; }
+        .typing-cursor::after { content: '|'; animation: blink 1s step-start infinite; }
+        @keyframes blink { 50% { opacity: 0; } }
+        #map-container { height: 100%; width: 100%; border-radius: 0.5rem; z-index: 1; }
+    </style>
+</head>
+<body>
+
+<div id="root"></div>
+
+<script type="text/babel">
+
+    // --- GEMINI API (Mocked) ---
+    const apiKey = ""; 
+    async function callGemini(prompt, systemPrompt = "You are Ambient AI.") {
+        if (!apiKey) return new Promise(r => setTimeout(() => r("Ambient AI: Based on the updated database, I recommend using H1Z2Z2-K DC cables for better UV resistance in this region. The Huawei Hybrid series pairs well with the LFP battery requirements."), 1500));
+        return "AI response.";
+    }
+
+    // --- 1. DATASETS (COMPLETE) ---
+    const MODULES = [
+        { id: "longi_580m", brand: "LONGi", model: "Hi-MO 7 580M", wattage: 580, efficiency: 22.8, voc: 52.1, img: "https://images.unsplash.com/photo-1592833159155-c62df1b65634?auto=format&fit=crop&w=600&q=80" },
+        { id: "jinko_575n", brand: "Jinko", model: "Tiger Neo 575N", wattage: 575, efficiency: 22.48, voc: 51.78, img: "https://images.unsplash.com/photo-1613665813446-82a78c468a1d?auto=format&fit=crop&w=600&q=80" },
+        { id: "ja_570", brand: "JA Solar", model: "DeepBlue 4.0 570", wattage: 570, efficiency: 22.3, voc: 51.5, img: "https://images.unsplash.com/photo-1509391366360-2e959784a276?auto=format&fit=crop&w=600&q=80" },
+        { id: "trina_680", brand: "Trina", model: "Vertex N 680", wattage: 680, efficiency: 22.5, voc: 47.2, img: "https://images.unsplash.com/photo-1508514177221-188b1cf2f24f?auto=format&fit=crop&w=600&q=80" },
+        { id: "cs_665", brand: "Canadian Solar", model: "HiKu7 665", wattage: 665, efficiency: 22.5, voc: 45.9, img: "https://images.unsplash.com/photo-1497435334941-8c899ee9e8e9?auto=format&fit=crop&w=600&q=80" }
+    ];
+
+    const STRING_INVERTERS = [
+        { id: "huawei_20ktl", brand: "Huawei", model: "SUN2000-20KTL-M2", ac_kw: 20, max_dc_kw: 30, type: "String", img: "https://images.unsplash.com/photo-1558449028-b53a39d100fc?auto=format&fit=crop&w=600&q=80" },
+        { id: "sungrow_25cx", brand: "Sungrow", model: "SG25CX-P2", ac_kw: 25, max_dc_kw: 37.5, type: "String", img: "https://images.unsplash.com/photo-1592833159057-65a269f5eb25?auto=format&fit=crop&w=600&q=80" },
+        { id: "fronius_10", brand: "Fronius", model: "Symo GEN24 10.0", ac_kw: 10, max_dc_kw: 15, type: "String", img: "https://images.unsplash.com/photo-1558449028-b53a39d100fc?auto=format&fit=crop&w=600&q=80" }
+    ];
+
+    const MICRO_INVERTERS = [
+        { id: "enphase_iq8a", brand: "Enphase", model: "IQ8A", ac_w: 366, max_dc_w: 480, type: "Micro", img: "https://images.unsplash.com/photo-1624397640148-949b1732bb0a?auto=format&fit=crop&w=600&q=80" },
+        { id: "hoymiles_2000", brand: "Hoymiles", model: "HMS-2000-4T", ac_w: 2000, max_dc_w: 2700, type: "Micro", img: "https://images.unsplash.com/photo-1624397640148-949b1732bb0a?auto=format&fit=crop&w=600&q=80" }
+    ];
+
+    const HYBRID_INVERTERS = [
+        { id: "huawei_hybrid_10", brand: "Huawei", model: "SUN2000-10KTL-M1-HC", ac_kw: 10, battery: "LFP", backup_kw: 10, type: "Hybrid", img: "https://images.unsplash.com/photo-1558449028-b53a39d100fc?auto=format&fit=crop&w=600&q=80" },
+        { id: "sungrow_sh10rt", brand: "Sungrow", model: "SH10RT", ac_kw: 10, battery: "LFP", backup_kw: 10, type: "Hybrid", img: "https://images.unsplash.com/photo-1592833159057-65a269f5eb25?auto=format&fit=crop&w=600&q=80" },
+        { id: "goodwe_et10", brand: "GoodWe", model: "ET 10K-BT", ac_kw: 10, battery: "LFP", backup_kw: 10, type: "Hybrid", img: "https://images.unsplash.com/photo-1558449028-b53a39d100fc?auto=format&fit=crop&w=600&q=80" },
+        { id: "deye_12k", brand: "Deye", model: "SUN-12K-SG04LP3", ac_kw: 12, battery: "LFP", backup_kw: 12, type: "Hybrid", img: "https://images.unsplash.com/photo-1592833159057-65a269f5eb25?auto=format&fit=crop&w=600&q=80" }
+    ];
+
+    const CABLES = [
+        { id: "dc_4mm2", type: "DC", spec: "PV1-F", size_mm2: 4, max_current_a: 32, price_m: 0.45 },
+        { id: "dc_6mm2", type: "DC", spec: "PV1-F", size_mm2: 6, max_current_a: 42, price_m: 0.60 },
+        { id: "dc_10mm2", type: "DC", spec: "PV1-F", size_mm2: 10, max_current_a: 55, price_m: 0.95 },
+        { id: "ac_10mm2", type: "AC", spec: "NYY", size_mm2: 10, max_current_a: 63, price_m: 6.5 },
+        { id: "ac_16mm2", type: "AC", spec: "NYY", size_mm2: 16, max_current_a: 85, price_m: 9.5 },
+        { id: "ac_25mm2", type: "AC", spec: "NYY", size_mm2: 25, max_current_a: 112, price_m: 14.0 },
+        { id: "ac_arm_35", type: "AC", spec: "XLPE SWA", size_mm2: 35, max_current_a: 155, price_m: 27.0 }
+    ];
+
+    const STRUCTURES = [
+        { id: "roof_rail", type: "Rooftop", desc: "Aluminum Rail System", cost_kw: 80, img: "https://images.unsplash.com/photo-1611365892117-00ac5ef43c90?auto=format&fit=crop&w=600&q=80" },
+        { id: "flat_ballast", type: "Rooftop", desc: "Flat Roof Ballast (10°)", cost_kw: 100, img: "https://images.unsplash.com/photo-1593941707882-a5bba14938c7?auto=format&fit=crop&w=600&q=80" },
+        { id: "ground_fixed", type: "Ground", desc: "Driven Pile Fixed Tilt", cost_kw: 150, img: "https://images.unsplash.com/photo-1566093097221-ac2335b09e70?auto=format&fit=crop&w=600&q=80" },
+        { id: "carport", type: "Carport", desc: "Cantilever Carport", cost_kw: 300, img: "https://images.unsplash.com/photo-1545208942-e462f71471e3?auto=format&fit=crop&w=600&q=80" },
+        { id: "tracker", type: "Ground", desc: "Single-Axis Tracker", cost_kw: 250, img: "https://images.unsplash.com/photo-1566093097221-ac2335b09e70?auto=format&fit=crop&w=600&q=80" }
+    ];
+
+    const CABLE_TRAYS = [
+        { id: "ladder_300", type: "Ladder", width: 300, height: 75, load_kg: 85, price_m: 25 },
+        { id: "perf_200", type: "Perforated", width: 200, height: 50, load_kg: 40, price_m: 14 },
+        { id: "mesh_150", type: "Wire Mesh", width: 150, height: 54, load_kg: 25, price_m: 12 }
+    ];
+
+    const SUPPLIERS = [
+        // MENA
+        { country: "Egypt", name: "KarmSolar", services: ["EPC", "Developer"], tier: 1 },
+        { country: "Egypt", name: "Elsewedy Electric", services: ["Cables", "EPC"], tier: 1 },
+        { country: "UAE", name: "Yellow Door Energy", services: ["Developer", "EPC"], tier: 1 },
+        { country: "Saudi Arabia", name: "ACWA Power", services: ["Utility Scale"], tier: 1 },
+        // Europe
+        { country: "Germany", name: "BayWa r.e.", services: ["Distributor", "EPC"], tier: 1 },
+        { country: "UK", name: "Segen", services: ["Distributor"], tier: 1 },
+        { country: "Spain", name: "Soltec", services: ["Trackers"], tier: 1 },
+        // Americas
+        { country: "USA", name: "CED Greentech", services: ["Distributor"], tier: 1 },
+        { country: "USA", name: "Enphase Energy", services: ["Microinverters"], tier: 1 },
+        { country: "Brazil", name: "WEG", services: ["Inverters", "EPC"], tier: 1 },
+        // APAC
+        { country: "China", name: "LONGi", services: ["Modules"], tier: 1 },
+        { country: "India", name: "Tata Power Solar", services: ["EPC", "Modules"], tier: 1 },
+        { country: "Australia", name: "One Stop Warehouse", services: ["Distributor"], tier: 1 }
+    ];
+
+    const YIELD_FACTORS = {
+        "Egypt": 1800, "UAE": 1850, "Saudi Arabia": 2000, "USA": 1600, "Germany": 1100, "UK": 1000, "Australia": 1700, "Brazil": 1800, "India": 1750, "Default": 1500
+    };
+
+    const PRICES = {
+        module_per_watt: 0.22, string_inverter_per_kw: 80, micro_inverter_per_w: 0.35,
+        dc_cable_per_m: 1.2, ac_cable_per_m: 1.5, bos_fixed_per_kw: 70, labor_per_kw: 100
+    };
+
+    // --- 2. ENGINEERING LOGIC ---
+    function calculateSolarSystem(inputs) {
+        const { monthlyKwh, country, systemType, useMicro, lat, lng, customYield } = inputs;
+        const annualKwh = monthlyKwh * 12;
+        const yieldFactor = customYield || YIELD_FACTORS[country] || YIELD_FACTORS["Default"];
+        const requiredKwp = annualKwh / yieldFactor;
+
+        const module = MODULES[0]; 
+        const moduleKw = module.wattage / 1000;
+        const numModules = Math.ceil(requiredKwp / moduleKw);
+        const installedKwp = numModules * moduleKw;
+
+        let inverter = null, numInverters = 0, inverterType = "string";
+        if (useMicro) {
+            inverter = MICRO_INVERTERS[0];
+            numInverters = numModules;
+            inverterType = "micro";
+        } else {
+            const targetAcKw = installedKwp / 1.15;
+            inverter = STRING_INVERTERS.reduce((prev, curr) => Math.abs(curr.ac_kw - targetAcKw) < Math.abs(prev.ac_kw - targetAcKw) ? curr : prev);
+            numInverters = Math.ceil(targetAcKw / inverter.ac_kw) || 1;
+        }
+
+        const dcCurrent = (installedKwp * 1000) / 600; 
+        const acCurrent = (installedKwp * 1000) / (400 * Math.sqrt(3));
+        const dcCable = CABLES.find(c => c.type === "DC" && c.max_current_a >= dcCurrent) || CABLES[2];
+        const acCable = CABLES.find(c => c.type === "AC" && c.max_current_a >= acCurrent) || CABLES[4];
+        
+        const structType = systemType === "Ground" ? "Ground" : "Rooftop";
+        const structure = STRUCTURES.find(s => s.type === structType) || STRUCTURES[0];
+
+        const costModule = installedKwp * 1000 * PRICES.module_per_watt;
+        const costInverter = useMicro ? numInverters * inverter.ac_w * 0.35 : numInverters * inverter.ac_kw * 80;
+        const costStructure = installedKwp * structure.cost_kw;
+        const costCables = (installedKwp * 15 * 1.5);
+        const costBOS = installedKwp * 70;
+        const costLabor = installedKwp * 100;
+        const totalCost = costModule + costInverter + costStructure + costCables + costBOS + costLabor;
+
+        return {
+            sizing: { requiredKwp, installedKwp, numModules, numInverters, inverterType, module, inverter, dcCable, acCable, structure },
+            inputs: { lat, lng, country, yieldFactor },
+            costs: { totalCost, costModule, costInverter, costStructure, costCables, costBOS, costLabor },
+            suppliers: SUPPLIERS.filter(s => s.country === country || s.country === "China") 
+        };
+    }
+
+    const downloadBOM = (data) => {
+        const rows = [
+            ["Component", "Specification", "Quantity", "Estimated Cost"],
+            ["PV Modules", `${data.sizing.module.brand} ${data.sizing.module.model}`, data.sizing.numModules, `$${data.costs.costModule.toFixed(2)}`],
+            ["Inverter", `${data.sizing.inverter.brand} ${data.sizing.inverter.model}`, data.sizing.numInverters, `$${data.costs.costInverter.toFixed(2)}`],
+            ["Structure", data.sizing.structure.description, `${data.sizing.installedKwp.toFixed(2)} kWp`, `$${data.costs.costStructure.toFixed(2)}`],
+            ["DC Cable", `${data.sizing.dcCable.size_mm2} mm2`, "Est. 10m/kWp", `$${data.costs.costCables.toFixed(2)}`],
+            ["Balance of System", "Combiners, Breakers, Isolators", "1 Lot", `$${data.costs.costBOS.toFixed(2)}`],
+            ["Labor", "Installation & Commissioning", "1 Lot", `$${data.costs.costLabor.toFixed(2)}`],
+            ["TOTAL", "", "", `$${data.costs.totalCost.toFixed(2)}`]
+        ];
+        let csvContent = "data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n");
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement("a");
+        link.setAttribute("href", encodedUri);
+        link.setAttribute("download", "Ambient_Solar_BOM.csv");
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
+    // --- ICONS & LOGO ---
+    const AmbientLogo = ({ className, size = 40 }) => (
+        <svg width={size} height={size} viewBox="0 0 100 100" className={className} xmlns="http://www.w3.org/2000/svg">
+            <defs><linearGradient id="logoGradient" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#fbbf24" /><stop offset="100%" stopColor="#d97706" /></linearGradient></defs>
+            <g stroke="#fbbf24" strokeWidth="4" strokeLinecap="round"><line x1="50" y1="5" x2="50" y2="15" /><line x1="50" y1="85" x2="50" y2="95" /><line x1="5" y1="50" x2="15" y2="50" /><line x1="85" y1="50" x2="95" y2="50" /><line x1="18" y1="18" x2="25" y2="25" /><line x1="75" y1="75" x2="82" y2="82" /><line x1="18" y1="82" x2="25" y2="75" /><line x1="75" y1="25" x2="82" y2="18" /></g>
+            <circle cx="50" cy="50" r="30" fill="#3d2616" stroke="url(#logoGradient)" strokeWidth="3" />
+            <path d="M50 20 V40 M50 80 V60 M20 50 H40 M80 50 H60" stroke="#fbbf24" strokeWidth="2" /><circle cx="50" cy="42" r="2" fill="#fbbf24" /><circle cx="50" cy="58" r="2" fill="#fbbf24" /><circle cx="42" cy="50" r="2" fill="#fbbf24" /><circle cx="58" cy="50" r="2" fill="#fbbf24" />
+        </svg>
+    );
+
+    const ICON_PATHS = {
+        Play: <path d="M5 3l14 9-14 9V3z" />,
+        Info: <><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></>,
+        ChevronRight: <path d="M9 18l6-6-6-6" />,
+        Plus: <path d="M12 5v14M5 12h14" />,
+        Search: <><circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" /></>,
+        Bell: <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />, 
+        Facebook: <path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z" />,
+        Instagram: <><rect width="20" height="20" x="2" y="2" rx="5" ry="5" /><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" /><line x1="17.5" x2="17.51" y1="6.5" y2="6.5" /></>,
+        Twitter: <path d="M23 3a10.9 10.9 0 0 1-3.14 1.53 4.48 4.48 0 0 0-7.86 3v1A10.66 10.66 0 0 1 3 4s-4 9 5 13a11.64 11.64 0 0 1-7 2c9 5 20 0 20-11.5a4.5 4.5 0 0 0-.08-.83A7.72 7.72 0 0 0 23 3z" />,
+        Youtube: <path d="M22.54 6.42a2.78 2.78 0 0 0-1.94-2C18.88 4 12 4 12 4s-6.88 0-8.6.46a2.78 2.78 0 0 0-1.94 2A29 29 0 0 0 1 11.75a29 29 0 0 0 .46 5.33A2.78 2.78 0 0 0 3.4 19c1.72.46 8.6.46 8.6.46s6.88 0 8.6-.46a2.78 2.78 0 0 0 1.94-2 29 29 0 0 0 .46-5.33 29 29 0 0 0-.46-5.33zM9.75 15.02l5.75-3.27-5.75-3.27v6.54z" />,
+        ArrowLeft: <path d="M19 12H5M12 19l-7-7 7-7" />,
+        Layers: <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />,
+        Settings: <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.47a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.39a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />,
+        Share2: <><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /><line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></>,
+        Zap: <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />,
+        X: <><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></>,
+        Sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></>,
+        Sparkles: <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />,
+        Send: <><line x1="22" x2="11" y1="2" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></>,
+        User: <><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></>,
+        LogOut: <><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" x2="9" y1="12" y2="12" /></>,
+        Lock: <><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>,
+        CheckCircle: <><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></>,
+        Download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" x2="12" y1="15" y2="3" /></>,
+        Box: <><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" x2="12" y1="22.08" y2="12" /></>,
+        Tool: <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />,
+        Activity: <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+    };
+
+    const Icon = ({ name, size = 24, className, fill = "none" }) => {
+        const content = ICON_PATHS[name];
+        if (!content) return null;
+        return (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill={fill === "black" ? "black" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+                {content}
+            </svg>
+        );
+    };
+
+    // --- MAP PICKER COMPONENT ---
+    const MapPicker = ({ lat, lng, onLocationSelect }) => {
+        const mapRef = React.useRef(null);
+        const mapInstance = React.useRef(null);
+        const markerRef = React.useRef(null);
+
+        React.useEffect(() => {
+            if (mapRef.current && !mapInstance.current) {
+                if (!window.L) return; 
+                mapInstance.current = L.map(mapRef.current).setView([lat, lng], 4);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '© OpenStreetMap',
+                    className: 'map-tiles' 
+                }).addTo(mapInstance.current);
+                markerRef.current = L.marker([lat, lng]).addTo(mapInstance.current);
+                mapInstance.current.on('click', (e) => {
+                    onLocationSelect(e.latlng.lat, e.latlng.lng);
+                });
+                
+                setTimeout(() => { mapInstance.current.invalidateSize(); }, 100);
+            }
+        }, []);
+
+        React.useEffect(() => {
+            if (mapInstance.current && markerRef.current) {
+                markerRef.current.setLatLng([lat, lng]);
+                mapInstance.current.setView([lat, lng], mapInstance.current.getZoom());
+            }
+        }, [lat, lng]);
+
+        return <div id="map-container" ref={mapRef} className="z-10"></div>;
+    };
+
+
+    // --- SUB COMPONENTS (Defined Top-Level) ---
+
+    const Navbar = ({ onViewChange, onModal, toggleAI, user, onLoginClick, onLogout }) => {
+        return (
+            <nav className="fixed top-0 w-full z-30 bg-[#0a0a0a]/90 backdrop-blur-md shadow-2xl px-8 py-4 flex items-center justify-between">
+                <div className="flex items-center gap-4">
+                    <button onClick={() => onViewChange('home')} className="flex items-center gap-3 group">
+                        <AmbientLogo size={32} className="group-hover:scale-110 transition duration-500" />
+                        <span className="text-2xl font-black text-white tracking-tighter group-hover:text-amber-400 transition">AMBIENT</span>
+                    </button>
+                    <div className="hidden md:flex gap-8 text-sm font-medium text-gray-400 ml-8">
+                        <button onClick={() => onViewChange('home')} className="hover:text-white transition tracking-wide">Home</button>
+                        <button onClick={() => onViewChange('calculator')} className="hover:text-white transition tracking-wide text-amber-500">Calculator</button>
+                        <button onClick={() => onViewChange('components')} className="hover:text-white transition tracking-wide">Resources</button>
+                        <button onClick={() => onViewChange('tools')} className="hover:text-white transition tracking-wide">Tools</button>
+                        {user && <button onClick={() => onViewChange('saved')} className="hover:text-amber-400 transition tracking-wide text-gray-300">My Projects</button>}
+                    </div>
+                </div>
+                <div className="flex items-center gap-5">
+                    <button onClick={toggleAI} className="text-amber-400 w-8 h-8 bg-white/5 rounded-full flex items-center justify-center border border-amber-500/30 hover:scale-110 transition"><Icon name="Sparkles" size={14} /></button>
+                    {user ? (
+                        <div className="flex items-center gap-3 pl-4 border-l border-gray-800">
+                            <div className="text-right hidden sm:block">
+                                <p className="text-xs text-gray-400 font-bold tracking-wider">OPERATOR</p>
+                                <p className="text-sm text-white font-bold">{user.email.split('@')[0].toUpperCase()}</p>
+                            </div>
+                            <button onClick={onLogout} className="text-red-400 hover:text-white"><Icon name="LogOut" size={18} /></button>
+                        </div>
+                    ) : (
+                        <button onClick={onLoginClick} className="bg-white text-black px-5 py-2 rounded font-bold text-xs uppercase tracking-widest hover:bg-amber-400 hover:scale-105 transition">Sign In</button>
+                    )}
+                </div>
+            </nav>
+        );
+    };
+
+    const AIChat = ({ isOpen, onClose }) => {
+        const [messages, setMessages] = React.useState([{ role: 'ai', text: "Ambient AI Online. I can help analyze your BOM, suggest inverters, or explain system yield." }]);
+        const [input, setInput] = React.useState('');
+        const [loading, setLoading] = React.useState(false);
+        const scrollRef = React.useRef(null);
+        React.useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [messages]);
+        const handleSend = async () => {
+            if (!input.trim()) return;
+            const userMsg = { role: 'user', text: input };
+            setMessages(prev => [...prev, userMsg]);
+            setInput('');
+            setLoading(true);
+            const response = await callGemini(input);
+            setMessages(prev => [...prev, { role: 'ai', text: response }]);
+            setLoading(false);
+        };
+        if (!isOpen) return null;
+        return (
+            <div className="fixed bottom-24 right-8 w-96 h-[500px] bg-[#141414] border border-gray-700 rounded-xl shadow-2xl flex flex-col z-50 animate-fade-in overflow-hidden">
+                <div className="p-4 border-b border-gray-700 bg-gradient-to-r from-gray-900 to-black flex justify-between items-center">
+                    <div className="flex items-center gap-2"><Icon name="Sparkles" className="text-amber-500 animate-pulse" size={18} /><span className="font-bold text-white">Ambient AI</span></div>
+                    <button onClick={onClose}><Icon name="X" className="text-gray-400 hover:text-white" size={18}/></button>
+                </div>
+                <div className="flex-1 overflow-y-auto p-4 space-y-4" ref={scrollRef}>
+                    {messages.map((m, i) => (
+                        <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                            <div className={`max-w-[80%] p-3 rounded-lg text-sm leading-relaxed ${m.role === 'user' ? 'bg-amber-600 text-white' : 'bg-gray-800 text-gray-200'}`}>{m.text}</div>
+                        </div>
+                    ))}
+                    {loading && <div className="text-xs text-gray-500 animate-pulse ml-2">Thinking...</div>}
+                </div>
+                <div className="p-4 border-t border-gray-700 bg-black flex gap-2">
+                    <input type="text" className="flex-1 bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm focus:border-amber-500 outline-none" placeholder="Ask AI..." value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSend()} />
+                    <button onClick={handleSend} className="bg-white text-black p-2 rounded hover:bg-amber-400 transition"><Icon name="Send" size={16} /></button>
+                </div>
+            </div>
+        );
+    };
+
+    const CalculatorView = ({ onCalculate }) => {
+        const [inputs, setInputs] = React.useState({ 
+            country: "Egypt", 
+            monthlyKwh: 1200, 
+            systemType: "Rooftop", 
+            roofType: "Flat", 
+            useMicro: false,
+            lat: 30.0444, 
+            lng: 31.2357,
+            customYield: null // New state for yield derived from map
+        });
+
+        const handleMapSelection = (newLat, newLng) => {
+            // Estimate Yield (PSH) based on Latitude simple physics approximation
+            const absLat = Math.abs(newLat);
+            let estimatedYield = 1600; // Base ~ 4.4 PSH
+            if (absLat < 15) estimatedYield = 1900; // Equator high
+            else if (absLat < 25) estimatedYield = 1850; // Desert belt
+            else if (absLat < 35) estimatedYield = 1750; // Subtropics
+            else if (absLat < 45) estimatedYield = 1500; // Temperate
+            else estimatedYield = 1100; // High latitude
+
+            setInputs(prev => ({ 
+                ...prev, 
+                lat: newLat, 
+                lng: newLng,
+                customYield: estimatedYield 
+            }));
+        };
+
+        return (
+            <div className="pt-32 px-12 md:px-24 min-h-screen animate-fade-in pb-24">
+                <h1 className="text-4xl font-black text-white mb-8 tracking-tighter">System Configurator</h1>
+                <div className="grid lg:grid-cols-2 gap-12">
+                    
+                    {/* Left Column: Map & Location */}
+                    <div className="space-y-6">
+                        <div className="glass-hud p-6 rounded-xl h-full flex flex-col">
+                            <h3 className="text-amber-500 font-bold tracking-widest uppercase text-xs mb-4 flex gap-2"><Icon name="Share2" size={14}/> Site Location</h3>
+                            
+                            <div className="relative w-full h-64 bg-gray-800 rounded-lg overflow-hidden mb-4 border border-gray-700">
+                                <MapPicker lat={inputs.lat} lng={inputs.lng} onLocationSelect={handleMapSelection} />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-gray-400 text-xs font-bold mb-1">Latitude</label>
+                                    <input type="number" className="w-full bg-[#0a0a0a] border border-gray-700 text-white p-3 rounded focus:border-amber-500 outline-none text-sm font-mono"
+                                        value={inputs.lat} onChange={e => setInputs({...inputs, lat: parseFloat(e.target.value)})} />
+                                </div>
+                                <div>
+                                    <label className="block text-gray-400 text-xs font-bold mb-1">Longitude</label>
+                                    <input type="number" className="w-full bg-[#0a0a0a] border border-gray-700 text-white p-3 rounded focus:border-amber-500 outline-none text-sm font-mono"
+                                        value={inputs.lng} onChange={e => setInputs({...inputs, lng: parseFloat(e.target.value)})} />
+                                </div>
+                            </div>
+                            
+                            <p className="text-xs text-gray-500 mt-4 leading-relaxed">
+                                <Icon name="Info" size={12} className="inline mr-1" />
+                                Selection automatically updates yield parameters based on solar irradiance for this latitude.
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* Right Column: Parameters */}
+                    <div className="space-y-6">
+                        <div className="glass-hud p-8 rounded-xl">
+                            <h3 className="text-amber-500 font-bold tracking-widest uppercase text-xs mb-6 flex gap-2"><Icon name="Settings" size={14}/> Parameters</h3>
+                            
+                            <div className="mb-4">
+                                <label className="block text-gray-400 text-sm font-bold mb-2">Solar Yield Factor (kWh/kWp/yr)</label>
+                                <div className="flex items-center gap-2">
+                                    <input 
+                                        type="number" 
+                                        className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded focus:border-amber-500 outline-none transition-colors duration-500"
+                                        style={{borderColor: inputs.customYield ? '#f59e0b' : '#374151'}}
+                                        value={inputs.customYield || YIELD_FACTORS[inputs.country] || 1500}
+                                        readOnly
+                                    />
+                                    {inputs.customYield && <span className="text-xs text-amber-500 font-bold whitespace-nowrap px-2 py-1 bg-amber-500/10 rounded">MAP DETECTED</span>}
+                                </div>
+                            </div>
+
+                            <label className="block text-gray-400 text-sm font-bold mb-2">Supplier Region (Logistics)</label>
+                            <select className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded mb-4 focus:border-amber-500 outline-none" 
+                                value={inputs.country} onChange={e => setInputs({...inputs, country: e.target.value})}>
+                                {Object.keys(YIELD_FACTORS).map(c => <option key={c} value={c}>{c}</option>)}
+                            </select>
+
+                            <label className="block text-gray-400 text-sm font-bold mb-2">Monthly Consumption (kWh)</label>
+                            <input type="number" className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded mb-4 focus:border-amber-500 outline-none"
+                                value={inputs.monthlyKwh} onChange={e => setInputs({...inputs, monthlyKwh: Number(e.target.value)})} />
+
+                            <label className="block text-gray-400 text-sm font-bold mb-2">Structure Type</label>
+                            <select className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded mb-6 focus:border-amber-500 outline-none"
+                                value={inputs.systemType} onChange={e => setInputs({...inputs, systemType: e.target.value})}>
+                                <option value="Rooftop">Rooftop</option><option value="Ground">Ground Mount</option>
+                            </select>
+
+                            <div className="flex items-center gap-3 mb-8 p-3 bg-white/5 rounded border border-white/10 cursor-pointer" onClick={() => setInputs({...inputs, useMicro: !inputs.useMicro})}>
+                                <div className={`w-5 h-5 rounded border border-gray-500 flex items-center justify-center ${inputs.useMicro ? 'bg-amber-500 border-amber-500' : ''}`}>
+                                    {inputs.useMicro && <Icon name="CheckCircle" size={14} fill="black" />} 
+                                </div>
+                                <span className="text-gray-300 text-sm font-medium">Use Micro-Inverters</span>
+                            </div>
+
+                            <button onClick={() => onCalculate(inputs)} className="w-full bg-white text-black py-4 font-bold rounded uppercase tracking-widest hover:bg-amber-400 transition shadow-lg shadow-white/5 flex justify-center gap-2 items-center">
+                                <Icon name="Zap" size={16} fill="black" /> Calculate System
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    const ResultView = ({ data, onBack, on3D, onAI, onVerify, onExport }) => {
+        if (!data) return null;
+        return (
+            <div className="pt-32 px-12 md:px-24 min-h-screen animate-fade-in pb-24">
+                <div className="flex justify-between items-end mb-12">
+                    <div>
+                        <button onClick={onBack} className="text-gray-500 hover:text-white mb-4 text-xs font-bold uppercase tracking-widest flex gap-2 items-center"><Icon name="ArrowLeft" size={12}/> Edit Config</button>
+                        <h1 className="text-4xl font-black text-white tracking-tighter">Engineering Report</h1>
+                        <p className="text-amber-500 font-mono text-sm mt-2">{data.sizing.installedKwp.toFixed(2)} kWp SYSTEM • {data.suppliers.length} SUPPLIERS FOUND</p>
+                    </div>
+                    <div className="text-right flex gap-3">
+                        <button onClick={on3D} className="bg-white/10 border border-white/20 text-white px-6 py-3 rounded font-bold hover:bg-white/20 transition flex items-center gap-2"><Icon name="Box" size={16}/> View 3D Site</button>
+                        <button onClick={() => onExport(data)} className="bg-amber-600 text-white px-6 py-3 rounded font-bold hover:bg-amber-700 transition flex items-center gap-2"><Icon name="Download" size={16}/> Export Quote</button>
+                    </div>
+                </div>
+                <div className="grid md:grid-cols-3 gap-8">
+                    <div className="md:col-span-2 space-y-6">
+                        <div className="glass-hud p-8 rounded-xl">
+                            <div className="flex justify-between items-center mb-6">
+                                <h3 className="text-white font-bold text-lg flex items-center gap-2"><Icon name="Layers" size={18} className="text-amber-500"/> Bill of Materials</h3>
+                                <button onClick={onAI} className="text-xs text-amber-400 border border-amber-500/30 px-3 py-1 rounded-full hover:bg-amber-500/10 transition flex items-center gap-2"><Icon name="Sparkles" size={12}/> Ask AI to Analyze</button>
+                            </div>
+                            <div className="space-y-4">
+                                <div className="flex justify-between p-4 bg-white/5 rounded border border-white/5 items-center">
+                                    <div className="flex items-center gap-4">
+                                        <img src={data.sizing.module.img} className="w-12 h-12 rounded object-cover" />
+                                        <div><p className="text-white font-bold">{data.sizing.numModules}x {data.sizing.module.brand}</p><p className="text-xs text-gray-400">{data.sizing.module.model} ({data.sizing.module.wattage}W)</p></div>
+                                    </div>
+                                    <p className="text-white font-mono">${data.costs.costModule.toLocaleString()}</p>
+                                </div>
+                                <div className="flex justify-between p-4 bg-white/5 rounded border border-white/5 items-center">
+                                    <div className="flex items-center gap-4">
+                                        <div className="w-12 h-12 bg-gray-800 rounded flex items-center justify-center text-gray-500"><Icon name="Zap" size={20}/></div>
+                                        <div><p className="text-white font-bold">{data.sizing.inverterType === 'micro' ? data.sizing.numInverters + 'x Micro-Inverters' : data.sizing.numInverters + 'x ' + data.sizing.inverter.brand}</p><p className="text-xs text-gray-400">{data.sizing.inverter.model}</p></div>
+                                    </div>
+                                    <div className="flex items-center gap-4">
+                                        <button onClick={() => onVerify('ratio', { dc: data.sizing.installedKwp, ac: (data.sizing.numInverters * (data.sizing.inverter.ac_kw || data.sizing.inverter.ac_w/1000)) })} className="text-xs text-amber-500 hover:text-white uppercase tracking-wider font-bold">Analyze</button>
+                                        <p className="text-white font-mono">${data.costs.costInverter.toLocaleString()}</p>
+                                    </div>
+                                </div>
+                                <div className="flex justify-between p-4 bg-white/5 rounded border border-white/5 items-center">
+                                    <div className="flex items-center gap-4">
+                                        <div className="w-12 h-12 bg-gray-800 rounded flex items-center justify-center text-gray-500"><Icon name="Settings" size={20}/></div>
+                                        <div><p className="text-white font-bold">Mounting & BOS</p><p className="text-xs text-gray-400">{data.sizing.structure.description}</p></div>
+                                    </div>
+                                    <p className="text-white font-mono">${(data.costs.costStructure + data.costs.costBOS + data.costs.costCables).toLocaleString()}</p>
+                                </div>
+                            </div>
+                            <div className="mt-6 pt-6 border-t border-white/10 flex justify-between items-center">
+                                <p className="text-gray-400 text-sm">Estimated Turnkey Cost</p>
+                                <p className="text-3xl font-bold text-white glow-text">${data.costs.totalCost.toLocaleString()}</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div className="glass-hud p-8 rounded-xl h-fit">
+                        <h3 className="text-white font-bold text-lg mb-6">Technical Specifications</h3>
+                        <div className="grid grid-cols-2 gap-6 text-sm">
+                            <div>
+                                <p className="text-gray-500 text-xs uppercase mb-1">DC Cable Size</p>
+                                <div className="flex justify-between items-center">
+                                    <p className="text-white font-mono">{data.sizing.dcCable.size_mm2} mm²</p>
+                                    <button onClick={() => onVerify('cable', { current: 35, length: 50, voltage: 1000, type: 'DC' })} className="text-[10px] text-amber-500 hover:underline">VERIFY</button>
+                                </div>
+                            </div>
+                            <div><p className="text-gray-500 text-xs uppercase mb-1">AC Cable Size</p><p className="text-white font-mono">{data.sizing.acCable.size_mm2} mm²</p></div>
+                            <div><p className="text-gray-500 text-xs uppercase mb-1">Est. Yield Factor</p><p className="text-white font-mono">{data.inputs.yieldFactor} kWh/kWp</p></div>
+                            <div><p className="text-gray-500 text-xs uppercase mb-1">Structure Tilt</p><p className="text-white font-mono">{data.sizing.structure.default_tilt_deg}°</p></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    const ResourcesView = ({ tab = 'modules', setTab }) => {
+        const [activeTab, setActiveTab] = React.useState(tab);
+        const tabs = [
+            { id: 'modules', label: 'Modules', data: MODULES },
+            { id: 'inverters', label: 'Inverters', data: STRING_INVERTERS },
+            { id: 'hybrid', label: 'Hybrid', data: HYBRID_INVERTERS },
+            { id: 'structures', label: 'Structures', data: STRUCTURES },
+            { id: 'trays', label: 'Cable Trays', data: CABLE_TRAYS },
+            { id: 'cables', label: 'Cables', data: CABLES }
+        ];
+
+        const renderItem = (item) => {
+            if (activeTab === 'trays') return (
+                <div key={item.id} className="glass-hud p-6 rounded-xl border-l-4 border-amber-500">
+                    <h3 className="text-white font-bold text-lg">{item.type} Tray</h3>
+                    <p className="text-sm text-gray-400 mt-1">{item.width}mm x {item.height}mm</p>
+                    <div className="mt-4 flex justify-between text-xs font-mono text-gray-300">
+                        <span>Load: {item.load_kg} kg/m</span><span>${item.price_m}/m</span>
+                    </div>
+                </div>
+            );
+            if (activeTab === 'cables') return (
+                <div key={item.id} className="glass-hud p-6 rounded-xl border-l-4 border-amber-500">
+                    <h3 className="text-white font-bold text-lg">{item.spec} {item.size_mm2}mm²</h3>
+                    <p className="text-sm text-gray-400 mt-1">{item.type} Cable</p>
+                    <div className="mt-4 flex justify-between text-xs font-mono text-gray-300">
+                        <span>Max: {item.max_current_a}A</span><span>${item.price_m}/m</span>
+                    </div>
+                </div>
+            );
+            // Default Card
+            return (
+                <div key={item.id} className="glass-hud p-0 rounded-xl overflow-hidden hover:border-amber-500/50 transition duration-500 group">
+                    <div className="h-48 overflow-hidden relative">
+                        <img src={item.img} className="w-full h-full object-cover group-hover:scale-110 transition duration-700"/>
+                        <div className="absolute inset-0 bg-black/50"></div>
+                        <span className="absolute bottom-4 left-4 bg-amber-500 text-black text-xs font-bold px-2 py-1 rounded">{item.brand || item.type}</span>
+                    </div>
+                    <div className="p-6">
+                        <h3 className="text-white font-bold text-lg mb-2">{item.model || item.description || item.type}</h3>
+                        <div className="text-xs text-gray-400 space-y-1">
+                            {item.wattage && <p>Power: {item.wattage}W</p>}
+                            {item.efficiency && <p>Efficiency: {item.efficiency}%</p>}
+                            {item.ac_kw && <p>Output: {item.ac_kw}kW</p>}
+                            {item.battery && <p>Battery: {item.battery} ({item.backup_kw}kW Backup)</p>}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        return (
+            <div className="pt-32 px-12 md:px-24 min-h-screen animate-fade-in pb-24">
+                <h1 className="text-4xl font-black text-white mb-8 tracking-tighter">Component Library</h1>
+                <div className="flex gap-4 mb-8 overflow-x-auto pb-2">
+                    {tabs.map(t => (
+                        <button key={t.id} onClick={() => setActiveTab(t.id)} className={`px-4 py-2 rounded-full text-sm font-bold whitespace-nowrap transition ${activeTab === t.id ? 'bg-amber-600 text-white' : 'bg-white/10 text-gray-400 hover:bg-white/20'}`}>
+                            {t.label}
+                        </button>
+                    ))}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {tabs.find(t => t.id === activeTab).data.map(renderItem)}
+                </div>
+            </div>
+        );
+    };
+
+    const SolarViewer = ({ onClose, lat, lng, numModules = 40, config = {time: 14, wireframe: false} }) => {
+        const mountRef = React.useRef(null);
+        const [loading, setLoading] = React.useState(true);
+        const sunRef = React.useRef(null);
+        React.useEffect(() => {
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color('#0a0a0a');
+            scene.fog = new THREE.FogExp2('#0a0a0a', 0.02);
+            const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(10, 8, 15);
+            const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.shadowMap.enabled = true;
+            mountRef.current.innerHTML = '';
+            mountRef.current.appendChild(renderer.domElement);
+            const controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.maxPolarAngle = Math.PI / 2 - 0.1;
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.3);
+            scene.add(ambientLight);
+            const sunLight = new THREE.DirectionalLight(0xffaa00, 1.5);
+            sunLight.position.set(20, 30, 10);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.width = 2048;
+            sunLight.shadow.mapSize.height = 2048;
+            scene.add(sunLight);
+            sunRef.current = sunLight;
+            const planeGeo = new THREE.PlaneGeometry(200, 200);
+            const planeMat = new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.8, metalness: 0.2 });
+            const plane = new THREE.Mesh(planeGeo, planeMat);
+            plane.rotation.x = -Math.PI / 2;
+            plane.receiveShadow = true;
+            scene.add(plane);
+            scene.add(new THREE.GridHelper(100, 100, 0x333333, 0x111111));
+            const moduleGeo = new THREE.BoxGeometry(2, 0.05, 1);
+            const moduleMat = new THREE.MeshPhysicalMaterial({ color: 0x111111, roughness: 0.2, metalness: 0.8, clearcoat: 1.0, wireframe: config.wireframe });
+            const frameMat = new THREE.MeshStandardMaterial({ color: 0xaaaaaa, roughness: 0.5 });
+            const cols = Math.ceil(Math.sqrt(numModules * 2)); 
+            let count = 0;
+            const rowSpacing = 3; 
+            const colSpacing = 2.2;
+            for (let z = 0; z < Math.ceil(numModules / cols); z++) {
+                for (let x = 0; x < cols; x++) {
+                    if (count >= numModules) break;
+                    const group = new THREE.Group();
+                    const panel = new THREE.Mesh(moduleGeo, moduleMat);
+                    panel.castShadow = true;
+                    const legGeo = new THREE.CylinderGeometry(0.05, 0.05, 1);
+                    const leg = new THREE.Mesh(legGeo, frameMat);
+                    leg.position.y = -0.5;
+                    leg.rotation.x = 0.2;
+                    panel.add(leg);
+                    panel.rotation.x = -0.4;
+                    group.add(panel);
+                    const xOffset = (cols * colSpacing) / 2;
+                    const zOffset = (Math.ceil(numModules / cols) * rowSpacing) / 2;
+                    group.position.set((x * colSpacing) - xOffset, 1.5, (z * rowSpacing) - zOffset);
+                    scene.add(group);
+                    count++;
+                }
+            }
+            const invGeo = new THREE.BoxGeometry(1, 2, 0.5);
+            const invMat = new THREE.MeshStandardMaterial({ color: 0xffffff, wireframe: config.wireframe });
+            const inverter = new THREE.Mesh(invGeo, invMat);
+            inverter.position.set(10, 1, 0);
+            inverter.castShadow = true;
+            scene.add(inverter);
+            const animate = () => {
+                requestAnimationFrame(animate);
+                controls.update();
+                if(sunRef.current) {
+                    const angle = (config.time - 6) / 12 * Math.PI;
+                    sunRef.current.position.set(Math.cos(angle)*30, Math.sin(angle)*30, 10);
+                }
+                renderer.render(scene, camera);
+            };
+            setLoading(false);
+            animate();
+            const handleResize = () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            };
+            window.addEventListener('resize', handleResize);
+            return () => {
+                window.removeEventListener('resize', handleResize);
+                if (mountRef.current && renderer.domElement) mountRef.current.removeChild(renderer.domElement);
+            };
+        }, [numModules, config.wireframe]); 
+        return (
+            <div className="fixed inset-0 z-40 bg-black animate-fade-in">
+                <div ref={mountRef} className="w-full h-full" />
+                {loading && <div className="absolute inset-0 flex items-center justify-center bg-black z-50 text-amber-500 text-xl font-light tracking-widest animate-pulse">RENDERING SITE...</div>}
+                <div className="absolute top-0 left-0 w-full p-8 flex justify-between pointer-events-none">
+                    <div className="pointer-events-auto">
+                        <button onClick={onClose} className="flex items-center gap-2 text-white/70 hover:text-white transition uppercase tracking-widest text-sm font-bold"><Icon name="ArrowLeft"/> Exit Viewer</button>
+                    </div>
+                    <div className="text-right pointer-events-auto">
+                        <h2 className="text-3xl font-bold text-white glow-text">SITE RENDER</h2>
+                        <p className="text-amber-500 font-mono text-sm tracking-widest">{numModules} MODULES • LAT {lat}</p>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    const ToolsView = ({ initialParams }) => {
+        const [activeTool, setActiveTool] = React.useState(initialParams?.toolId || null);
+        const [toolData, setToolData] = React.useState(initialParams?.data || {});
+
+        const CableSizer = () => {
+            const [params, setParams] = React.useState({ current: toolData.current || 50, length: toolData.length || 30, voltage: toolData.voltage || 400, type: toolData.type || 'AC' });
+            const [result, setResult] = React.useState(null);
+            const calculate = () => {
+                const maxDropPct = params.type === 'DC' ? 0.03 : 0.05;
+                const maxDropV = params.voltage * maxDropPct;
+                const rho = 0.0172; 
+                const minSectionVd = (2 * params.length * params.current * rho) / maxDropV;
+                const ampacities = {4:35, 6:45, 10:65, 16:85, 25:110, 35:135, 50:165};
+                let minSectionAmp = 50;
+                for(let s of [4,6,10,16,25,35,50]) { if(ampacities[s] >= params.current) { minSectionAmp = s; break; } }
+                setResult({ recommended: Math.max(minSectionVd, minSectionAmp), vdLimited: minSectionVd.toFixed(2), ampLimited: minSectionAmp });
+            };
+            return (
+                <div className="space-y-6">
+                    <div className="grid grid-cols-2 gap-4">
+                        <div><label className="block text-gray-400 text-xs font-bold uppercase mb-2">Current (A)</label><input type="number" className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded focus:border-amber-500 outline-none" value={params.current} onChange={e => setParams({...params, current: Number(e.target.value)})} /></div>
+                        <div><label className="block text-gray-400 text-xs font-bold uppercase mb-2">Length (m)</label><input type="number" className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded focus:border-amber-500 outline-none" value={params.length} onChange={e => setParams({...params, length: Number(e.target.value)})} /></div>
+                    </div>
+                    <button onClick={calculate} className="w-full bg-amber-600 text-white py-3 rounded font-bold hover:bg-amber-500 transition">Calculate Size</button>
+                    {result && <div className="bg-white/10 p-4 rounded border border-amber-500/30"><p className="text-gray-400 text-xs uppercase tracking-widest mb-1">Recommended Cable</p><p className="text-2xl font-bold text-white glow-text">{Math.ceil(result.recommended)} mm²</p></div>}
+                </div>
+            );
+        };
+        const TrayOptimizer = () => {
+            const [params, setParams] = React.useState({ diameter: 12, count: 20 });
+            const width = Math.ceil(params.diameter * params.count * 1.2); 
+            // Visualization Logic
+            const circles = Array.from({length: params.count}).map((_, i) => ({cx: (i * 14) % 280 + 10, cy: Math.floor((i * 14) / 280) * 14 + 10}));
+            return (
+                <div className="space-y-6">
+                    <div className="grid grid-cols-2 gap-4">
+                        <div><label className="block text-gray-400 text-xs font-bold uppercase mb-2">Cable Diameter (mm)</label><input type="number" className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded focus:border-amber-500 outline-none" value={params.diameter} onChange={e => setParams({...params, diameter: Number(e.target.value)})} /></div>
+                        <div><label className="block text-gray-400 text-xs font-bold uppercase mb-2">Quantity</label><input type="number" className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded focus:border-amber-500 outline-none" value={params.count} onChange={e => setParams({...params, count: Number(e.target.value)})} /></div>
+                    </div>
+                    <div className="bg-white/10 p-6 rounded border border-amber-500/30">
+                        <p className="text-gray-400 text-xs uppercase tracking-widest mb-4">Tray Fill Visualization</p>
+                        <div className="h-32 bg-[#222] border-b-4 border-gray-600 relative overflow-hidden flex flex-wrap content-end p-2 gap-1">
+                             {Array.from({length: Math.min(params.count, 100)}).map((_, i) => <div key={i} className="w-3 h-3 rounded-full bg-amber-500"></div>)}
+                        </div>
+                        <p className="text-2xl font-bold text-white glow-text mt-4 text-right">{width} mm Width Required</p>
+                    </div>
+                </div>
+            );
+        };
+        const DcAcRatio = () => {
+            const [params, setParams] = React.useState({ dc: toolData.dc || 120, ac: toolData.ac || 100 });
+            const ratio = params.dc / params.ac;
+            let status = "Optimal", color = "text-green-500", width = Math.min((ratio / 1.5) * 100, 100);
+            if (ratio < 1.0) { status = "Undersized"; color = "text-yellow-500"; }
+            if (ratio > 1.3) { status = "Oversized (Clipping)"; color = "text-red-500"; }
+            return (
+                <div className="space-y-6">
+                    <div className="grid grid-cols-2 gap-4">
+                        <div><label className="block text-gray-400 text-xs font-bold uppercase mb-2">PV Capacity (kWp)</label><input type="number" className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded focus:border-amber-500 outline-none" value={params.dc} onChange={e => setParams({...params, dc: Number(e.target.value)})} /></div>
+                        <div><label className="block text-gray-400 text-xs font-bold uppercase mb-2">Inverter AC (kW)</label><input type="number" className="w-full bg-[#141414] border border-gray-700 text-white p-3 rounded focus:border-amber-500 outline-none" value={params.ac} onChange={e => setParams({...params, ac: Number(e.target.value)})} /></div>
+                    </div>
+                    <div className="bg-white/10 p-6 rounded border border-amber-500/30 text-center">
+                        <p className="text-gray-400 text-xs uppercase tracking-widest mb-4">Inverter Loading Ratio</p>
+                        <div className="w-full h-4 bg-gray-800 rounded-full mb-2 overflow-hidden relative">
+                            <div className={`h-full transition-all duration-500 ${ratio > 1.3 ? 'bg-red-500' : 'bg-green-500'}`} style={{width: `${width}%`}}></div>
+                            <div className="absolute top-0 bottom-0 w-0.5 bg-white left-[66%] opacity-50"></div> {/* 1.0 mark */}
+                            <div className="absolute top-0 bottom-0 w-0.5 bg-white left-[86%] opacity-50"></div> {/* 1.3 mark */}
+                        </div>
+                        <div className="flex justify-between text-[10px] text-gray-500 mb-4 font-mono"><span>0.0</span><span>1.0</span><span>1.3</span><span>1.5+</span></div>
+                        <p className={`text-5xl font-black ${color} glow-text`}>{ratio.toFixed(2)}</p>
+                        <p className={`text-sm mt-2 font-bold uppercase tracking-widest ${color}`}>{status}</p>
+                    </div>
+                </div>
+            );
+        };
+        return (
+            <div className="pt-32 px-12 md:px-24 min-h-screen animate-fade-in pb-24">
+                <h1 className="text-4xl font-black text-white mb-8 tracking-tighter">Engineering Tools</h1>
+                <div className="grid md:grid-cols-3 gap-8">
+                    {[
+                        { id: 'cable', title: "IEC Cable Sizer", icon: "Zap", desc: "Calculate conductor size based on IEC 60364." },
+                        { id: 'tray', title: "Tray Optimizer", icon: "Layers", desc: "Determine cable tray width with standard fill ratios." },
+                        { id: 'ratio', title: "DC/AC Analyzer", icon: "Activity", desc: "Check inverter loading ratios." }
+                    ].map(tool => (
+                        <div key={tool.id} onClick={() => setActiveTool(tool.id)} className={`glass-hud p-6 rounded-xl cursor-pointer transition hover:bg-white/5 hover:border-amber-500/50 ${activeTool === tool.id ? 'border-amber-500 bg-white/5' : ''}`}>
+                            <div className="bg-white/10 w-12 h-12 rounded-lg flex items-center justify-center mb-4 text-amber-500"><Icon name={tool.icon} size={24} /></div>
+                            <h3 className="text-xl font-bold text-white mb-2">{tool.title}</h3>
+                            <p className="text-sm text-gray-400 leading-relaxed">{tool.desc}</p>
+                        </div>
+                    ))}
+                </div>
+                {activeTool && (
+                    <div className="mt-12 glass-hud p-8 rounded-xl border-t-4 border-amber-500 animate-fade-in max-w-3xl">
+                        <h2 className="text-2xl font-bold text-white mb-8 flex items-center gap-3">
+                            {activeTool === 'cable' && "Conductor Sizing"}
+                            {activeTool === 'tray' && "Cable Tray Dimensioning"}
+                            {activeTool === 'ratio' && "Inverter Sizing Analysis"}
+                        </h2>
+                        {activeTool === 'cable' && <CableSizer />}
+                        {activeTool === 'tray' && <TrayOptimizer />}
+                        {activeTool === 'ratio' && <DcAcRatio />}
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    // --- MAIN ---
+
+    const App = () => {
+        const [view, setView] = React.useState('home'); 
+        const [user, setUser] = React.useState(null);
+        const [modal, setModal] = React.useState(null);
+        const [calcData, setCalcData] = React.useState(null);
+        const [isAiOpen, setIsAiOpen] = React.useState(false);
+        const [toolParams, setToolParams] = React.useState(null);
+        const [savedProjects, setSavedProjects] = React.useState([]);
+
+        const handleCalculate = (inputs) => {
+            const result = calculateSolarSystem(inputs);
+            setCalcData(result);
+            setView('results');
+        };
+
+        const handleLogin = (e) => {
+            e.preventDefault();
+            const email = e.target.email.value;
+            setTimeout(() => {
+                setUser({ email });
+                setModal(null);
+            }, 1000);
+        };
+
+        const handleOpenTool = (toolId, params) => {
+            setToolParams({ toolId, data: params });
+            setView('tools');
+        };
+
+        const handleSaveProject = () => {
+            if (!user) {
+                setModal({ type: 'login' });
+                return;
+            }
+            const newProject = {
+                id: Date.now(),
+                date: new Date().toLocaleDateString(),
+                name: `${calcData.inputs.country} System - ${calcData.sizing.installedKwp}kWp`,
+                data: calcData
+            };
+            setSavedProjects([...savedProjects, newProject]);
+            alert("Project Saved Successfully!"); 
+        };
+
+        return (
+            <div>
+                <Navbar 
+                    onViewChange={setView} 
+                    onModal={type => setModal({ type })} 
+                    toggleAI={() => setIsAiOpen(!isAiOpen)}
+                    user={user}
+                    onLoginClick={() => setModal({ type: 'login' })}
+                    onLogout={() => setUser(null)}
+                />
+
+                <AIChat isOpen={isAiOpen} onClose={() => setIsAiOpen(false)} />
+
+                {view === 'home' && (
+                    <div className="relative h-screen flex items-center justify-center overflow-hidden">
+                        <div className="absolute inset-0"><img src="https://images.unsplash.com/photo-1497435334941-8c899ee9e8e9?auto=format&fit=crop&w=2000&q=80" className="w-full h-full object-cover opacity-40"/></div>
+                        <div className="relative z-10 text-center space-y-6 max-w-4xl px-4 animate-fade-in">
+                            <h1 className="text-6xl md:text-8xl font-black text-white tracking-tighter">FUTURE <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 to-amber-600">ENERGY</span></h1>
+                            <p className="text-xl text-gray-300 font-light tracking-wide">Cinematic Solar Engineering & Procurement</p>
+                            <button onClick={() => setView('calculator')} className="bg-white text-black px-8 py-4 rounded-full font-bold uppercase tracking-widest hover:bg-amber-400 hover:scale-105 transition shadow-2xl shadow-amber-500/20 mt-8">Start Project</button>
+                        </div>
+                    </div>
+                )}
+
+                {view === 'calculator' && <CalculatorView onCalculate={handleCalculate} />}
+                
+                {view === 'results' && 
+                    <div className="relative">
+                         <ResultView 
+                            data={calcData} 
+                            onBack={() => setView('calculator')} 
+                            on3D={() => setView('viewer')}
+                            onAI={() => setIsAiOpen(true)}
+                            onVerify={handleOpenTool}
+                            onExport={downloadBOM}
+                        />
+                        <div className="fixed bottom-10 left-10 z-50"> 
+                             <button onClick={handleSaveProject} className="bg-green-600 text-white px-6 py-3 rounded-full font-bold shadow-lg hover:bg-green-500 transition flex items-center gap-2">
+                                <Icon name="CheckCircle" size={18}/> Save Project
+                             </button>
+                        </div>
+                    </div>
+                }
+                
+                {view === 'viewer' && 
+                    <SolarViewer 
+                        lat={calcData?.inputs?.lat || 30} 
+                        lng={calcData?.inputs?.lng || 31} 
+                        numModules={calcData?.sizing.numModules || 40}
+                        onClose={() => setView('results')} 
+                    />
+                }
+
+                {view === 'components' && <ResourcesView />}
+                
+                {view === 'tools' && <ToolsView initialParams={toolParams} />}
+
+                {view === 'saved' && (
+                    <div className="pt-32 px-12 md:px-24 min-h-screen animate-fade-in pb-24">
+                        <h1 className="text-4xl font-black text-white mb-8 tracking-tighter">My Projects</h1>
+                        {savedProjects.length === 0 ? (
+                            <p className="text-gray-500">No saved projects yet.</p>
+                        ) : (
+                            <div className="grid gap-4">
+                                {savedProjects.map(p => (
+                                    <div key={p.id} className="glass-hud p-6 rounded-xl flex justify-between items-center">
+                                        <div>
+                                            <h3 className="text-white font-bold text-lg">{p.name}</h3>
+                                            <p className="text-gray-500 text-xs">{p.date}</p>
+                                        </div>
+                                        <button onClick={() => { setCalcData(p.data); setView('results'); }} className="text-amber-500 hover:text-white font-bold text-sm">OPEN</button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {modal?.type === 'login' && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-overlay animate-fade-in" onClick={() => setModal(null)}>
+                        <div className="bg-[#141414] border border-gray-800 rounded-xl max-w-md w-full p-8" onClick={e => e.stopPropagation()}>
+                            <div className="text-center mb-8">
+                                <AmbientLogo size={48} className="mx-auto mb-4" />
+                                <h2 className="text-2xl font-bold text-white">Access Terminal</h2>
+                            </div>
+                            <form onSubmit={handleLogin} className="space-y-4">
+                                <input name="email" type="email" placeholder="Operator ID" className="w-full bg-black border border-gray-800 p-4 rounded text-white outline-none focus:border-amber-500" required />
+                                <input type="password" placeholder="Passcode" className="w-full bg-black border border-gray-800 p-4 rounded text-white outline-none focus:border-amber-500" required />
+                                <button type="submit" className="w-full bg-white text-black py-4 font-bold rounded uppercase tracking-widest hover:bg-amber-400 transition">Initialize</button>
+                            </form>
+                        </div>
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+
+</script>
+</body>
+</html>
